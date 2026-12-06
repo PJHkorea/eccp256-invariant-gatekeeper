@@ -108,9 +108,9 @@ Differential Fuzzing Oracle (NIST P-256 Gatekeeper & SEC1 Adapter Audit)
 [Campaign 3] Random Algebraic Stress     : 9,000 random states cross-checked
 [Optional  ] External `cryptography`     : PASSED (200 valid X962 vectors verified)
 --------------------------------------------------------------------------------
-Total Evaluations    : 10,025 cases in 0.179 s (56,130 ops/sec)
+Total Evaluations : 10,025 cases in 1.213s (8,261 ops/sec)
 Oracle Discrepancies : 0
-Status               : [ALL_INVARIANTS_SOUND] (0 Discrepancies)
+Status : [ALL_INVARIANTS_SOUND] (0 Discrepancies)
 ================================================================================
 ```
 
