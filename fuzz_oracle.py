@@ -9,7 +9,6 @@ Differential Fuzzing & Formal Boundary Verification Suite for `eccp256-invariant
 - Campaign 3: High-throughput deterministic random differential fuzzing with ops/sec telemetry
 """
 
-
 import random
 import time
 from typing import Any, List, Tuple
@@ -19,7 +18,7 @@ from ecc_verifier_v1 import BranchlessECCGatekeeper, NISTP256Invariants
 
 
 class IndependentAlgebraicOracle:
-    """비트 폴딩과 독립된 고전적 수학 공식 기반 대조군 오라클"""
+    """Reference oracle implemented via classical modular arithmetic independent of bit-folding."""
 
     def __init__(self) -> None:
         self.c = NISTP256Invariants()
@@ -51,8 +50,9 @@ class IndependentAlgebraicOracle:
     def is_valid_scalar(self, k: Any) -> bool:
         return type(k) is int and (1 <= k < self.c.N)
 
+
 class DifferentialFuzzRunner:
-    """게이트키퍼 및 어댑터 계층의 차등 퍼징 실행기"""
+    """Differential fuzzing harness across gatekeeper core and serialization adapters."""
 
     def __init__(self, seed: int = 20261206) -> None:
         self.rng = random.Random(seed)
@@ -63,7 +63,7 @@ class DifferentialFuzzRunner:
         self.discrepancies: List[str] = []
 
     def run_boundary_corpus(self) -> int:
-        """[Campaign 1] 경계값 및 적대적 엣지 케이스 집중 검증"""
+        """[Campaign 1] Deterministic verification against boundary values and adversarial edge cases."""
         p, n, gx, gy = self.c.P, self.c.N, self.c.GX, self.c.GY
         z2 = 2
         jx = (gx * pow(z2, 2, p)) % p
@@ -98,9 +98,8 @@ class DifferentialFuzzRunner:
 
         return len(affine_cases) + len(jacobian_cases) + len(scalar_cases)
 
-
     def run_sec1_mutation_fuzz(self, iterations: int = 1000) -> int:
-        """[Campaign 2] SEC1 비압축/압축 바이트 변이(1-bit 플립, 절단, 길이 초과, 프리픽스 변조) 퍼징"""
+        """[Campaign 2] Mutational SEC1 payload fuzzing (bit-flips, truncation, trailing bytes, bad prefixes)."""
         base_uncomp = self.codec.encode_uncompressed(self.c.GX, self.c.GY)
         base_comp = self.codec.encode_compressed(self.c.GX, self.c.GY)
 
@@ -132,9 +131,8 @@ class DifferentialFuzzRunner:
 
         return iterations
 
-
     def _sample_valid_affine_point(self) -> Tuple[int, int]:
-        """P-256 (p ≡ 3 mod 4) 성질을 이용해 외부 의존성 없이 곡선 위의 유효한 점 (x, y) 동적 생성"""
+        """Dynamically samples a valid on-curve affine point (x, y) without external dependencies using P ≡ 3 (mod 4)."""
         p, a, b = self.c.P, self.c.A, self.c.B
         exp = (p + 1) // 4
         while True:
@@ -142,18 +140,18 @@ class DifferentialFuzzRunner:
             rhs = (pow(x, 3, p) + a * x + b) % p
             y = pow(rhs, exp, p)
             if pow(y, 2, p) == rhs:
-                # 50% 확률로 음수 해(-y mod p)를 선택해 곡선의 상·하단 대칭점을 고르게 샘플링
+                # Select negative root (-y mod p) with 50% probability to sample upper/lower curve symmetry evenly
                 if self.rng.random() < 0.5:
                     y = (p - y) % p
                 return x, y
 
     def run_random_differential_fuzz(self, iterations: int = 3000) -> int:
-        """[Campaign 3] 대규모 난수 아핀·야코비안·스칼라 입력 교차 대조 (유효/무효 50:50 혼합)"""
+        """[Campaign 3] Large-scale random affine, Jacobian, and scalar differential cross-checking (50:50 valid/invalid)."""
         p, n = self.c.P, self.c.N
         limit = 1 << 257
 
         for _ in range(iterations):
-            # 1. 무작위 아핀 좌표 (50% 유효한 곡선 위 점 동적 생성 / 50% 무작위 범위 외·곡선 밖 점)
+            # 1. Random affine coordinates (50% dynamically sampled on-curve points / 50% out-of-range or off-curve)
             if self.rng.random() < 0.5:
                 rx, ry = self._sample_valid_affine_point()
             else:
@@ -163,7 +161,7 @@ class DifferentialFuzzRunner:
             if self.gk.verify_affine_invariant(rx, ry)["is_valid"] != self.oracle.is_valid_affine(rx, ry):
                 self.discrepancies.append(f"Random affine mismatch: ({rx}, {ry})")
 
-            # 2. 무작위 야코비안 좌표 (50% 동적 샘플링된 유효 아핀점의 사영 변환 / 50% 무작위 좌표)
+            # 2. Random Jacobian coordinates (50% projective scaling of valid points / 50% unconstrained coordinates)
             if self.rng.random() < 0.5:
                 vx, vy = self._sample_valid_affine_point()
                 z = self.rng.randrange(1, p)
@@ -177,7 +175,7 @@ class DifferentialFuzzRunner:
             if self.gk.verify_jacobian_invariant(jx, jy, z)["is_valid"] != self.oracle.is_valid_jacobian(jx, jy, z):
                 self.discrepancies.append(f"Random Jacobian mismatch: ({jx}, {jy}, {z})")
 
-            # 3. 무작위 스칼라 (50% 유효 범위 [1, n-1] / 50% 경계 밖 난수)
+            # 3. Random scalars (50% within valid subgroup range [1, n-1] / 50% out-of-bounds values)
             if self.rng.random() < 0.5:
                 rk = self.rng.randrange(1, n)
             else:
@@ -188,11 +186,8 @@ class DifferentialFuzzRunner:
 
         return iterations * 3
 
-
-
-
     def run_external_library_crosscheck(self, samples: int = 100) -> str:
-        """[Optional] 외부 `cryptography` 패키지가 있을 경우 표준 구현과 3자 교차 검증"""
+        """[Optional] 3-way cross-validation against standard `cryptography` implementation when installed."""
         try:
             from cryptography.hazmat.primitives.asymmetric import ec
             from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -216,6 +211,8 @@ class DifferentialFuzzRunner:
                 self.discrepancies.append(f"External cross-check rejected valid key: {exc}")
 
         return f"PASSED ({samples * 2} valid X962 vectors verified)"
+
+
 
 if __name__ == "__main__":
     print("=" * 80)
