@@ -40,7 +40,6 @@ p = 2^{256} - 2^{224} + 2^{192} + 2^{96} - 1
 | **Filter 2: Jacobian State** | $`(X, Y, Z) \in \mathbb{P}^2(\mathbb{F}_p)`$ | $`0 \le X, Y, Z < p`$ &and; $`(X,Y,Z) \neq (0,0,0)`$<br>$`Z = 0`$ &or; $`Y^2 - ((X^2 + aZ^4)X + bZ^6) \equiv 0 \pmod p`$ | Intermediate scalar multiplication carry corruption, `(0,0,0)` projective degeneracy |
 | **Filter 3: Scalar Range** | $`k \in \mathbb{Z}_n^*`$ | $`1 \le k < n`$ | Zero-scalar identity collapse, subgroup order ($`n`$) overflow |
 
-
 ---
 
 ## 3. Integration Adapters (`adapters.py`)
@@ -48,7 +47,7 @@ p = 2^{256} - 2^{224} + 2^{192} + 2^{96} - 1
 `adapters.py` wraps `ecc_verifier_v1.py` without modifying Layer 0 internals, isolating I/O serialization and exception handling (`ECCGuardrailError`):
 
 * **Symmetric SEC1 Point Codec (`SEC1PointCodec`):**
-  * **Ingress (`decode_and_verify`):** Parses 65-byte uncompressed (`0x04 || X || Y`) and 33-byte compressed (`0x02/0x03 || X`, recovering \(Y\) via \(P \equiv 3 \pmod 4\) modular square root) payloads while enforcing core algebraic validation.
+  * **Ingress (`decode_and_verify`):** Parses 65-byte uncompressed (`0x04 || X || Y`) and 33-byte compressed (`0x02/0x03 || X`, recovering $`Y`$ via $`P \equiv 3 \pmod 4`$ modular square root) payloads while enforcing core algebraic validation.
   * **Egress (`encode_uncompressed`, `encode_compressed`):** Guarantees invalid curve points cannot be serialized out of the system boundary.
 * **Signature-Bound Guard Decorators (`@guard_affine_point`, `@guard_jacobian_state`, `@guard_scalar`):**
   * Uses `inspect.signature` binding to intercept positional, keyword, and default arguments non-invasively before cryptographic execution.
