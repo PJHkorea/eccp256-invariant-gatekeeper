@@ -132,23 +132,43 @@ class DifferentialFuzzRunner:
 
         return iterations
 
+
+    def _sample_valid_affine_point(self) -> Tuple[int, int]:
+        """P-256 (p ≡ 3 mod 4) 성질을 이용해 외부 의존성 없이 곡선 위의 유효한 점 (x, y) 동적 생성"""
+        p, a, b = self.c.P, self.c.A, self.c.B
+        exp = (p + 1) // 4
+        while True:
+            x = self.rng.randrange(1, p)
+            rhs = (pow(x, 3, p) + a * x + b) % p
+            y = pow(rhs, exp, p)
+            if pow(y, 2, p) == rhs:
+                # 50% 확률로 음수 해(-y mod p)를 선택해 곡선의 상·하단 대칭점을 고르게 샘플링
+                if self.rng.random() < 0.5:
+                    y = (p - y) % p
+                return x, y
+
     def run_random_differential_fuzz(self, iterations: int = 3000) -> int:
-        """[Campaign 3] 대규모 난수 아핀·야코비안·스칼라 입력 교차 대조"""
+        """[Campaign 3] 대규모 난수 아핀·야코비안·스칼라 입력 교차 대조 (유효/무효 50:50 혼합)"""
         p, n = self.c.P, self.c.N
         limit = 1 << 257
 
         for _ in range(iterations):
-            # 1. 무작위 아핀 좌표
-            rx = self.rng.randrange(-10, limit)
-            ry = self.rng.randrange(-10, limit)
+            # 1. 무작위 아핀 좌표 (50% 유효한 곡선 위 점 동적 생성 / 50% 무작위 범위 외·곡선 밖 점)
+            if self.rng.random() < 0.5:
+                rx, ry = self._sample_valid_affine_point()
+            else:
+                rx = self.rng.randrange(-10, limit)
+                ry = self.rng.randrange(-10, limit)
+
             if self.gk.verify_affine_invariant(rx, ry)["is_valid"] != self.oracle.is_valid_affine(rx, ry):
                 self.discrepancies.append(f"Random affine mismatch: ({rx}, {ry})")
 
-            # 2. 무작위 야코비안 좌표 (50% 확률로 유효한 사영 스케일링 포인트 생성)
+            # 2. 무작위 야코비안 좌표 (50% 동적 샘플링된 유효 아핀점의 사영 변환 / 50% 무작위 좌표)
             if self.rng.random() < 0.5:
+                vx, vy = self._sample_valid_affine_point()
                 z = self.rng.randrange(1, p)
-                jx = (self.c.GX * pow(z, 2, p)) % p
-                jy = (self.c.GY * pow(z, 3, p)) % p
+                jx = (vx * pow(z, 2, p)) % p
+                jy = (vy * pow(z, 3, p)) % p
             else:
                 jx = self.rng.randrange(-5, limit)
                 jy = self.rng.randrange(-5, limit)
@@ -157,12 +177,20 @@ class DifferentialFuzzRunner:
             if self.gk.verify_jacobian_invariant(jx, jy, z)["is_valid"] != self.oracle.is_valid_jacobian(jx, jy, z):
                 self.discrepancies.append(f"Random Jacobian mismatch: ({jx}, {jy}, {z})")
 
-            # 3. 무작위 스칼라
-            rk = self.rng.randrange(-10, n + 100)
+            # 3. 무작위 스칼라 (50% 유효 범위 [1, n-1] / 50% 경계 밖 난수)
+            if self.rng.random() < 0.5:
+                rk = self.rng.randrange(1, n)
+            else:
+                rk = self.rng.randrange(-10, n + 100)
+
             if self.gk.verify_scalar_invariant(rk)["is_valid"] != self.oracle.is_valid_scalar(rk):
                 self.discrepancies.append(f"Random scalar mismatch: {rk}")
 
         return iterations * 3
+
+
+
+
     def run_external_library_crosscheck(self, samples: int = 100) -> str:
         """[Optional] 외부 `cryptography` 패키지가 있을 경우 표준 구현과 3자 교차 검증"""
         try:
