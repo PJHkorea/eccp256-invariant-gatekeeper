@@ -4,11 +4,12 @@ adapters.py
 Layer 1 & Layer 2 Integration Adapters for `ecc_verifier_v1.py`
 - Zero external dependencies (Pure Python standard library)
 - Layer 1: Symmetric SEC1 Uncompressed (0x04) & Compressed (0x02/0x03) byte codec
-- Layer 2: Non-invasive function decorators (`@guard_affine_point`, `@guard_scalar`)
-           with unified `[BINDING_VIOLATION]` argument extraction
+- Layer 2: Non-invasive function decorators (`@guard_affine_point`, `@guard_jacobian_state`,
+           `@guard_scalar`) via `inspect.signature` unified argument binding
 """
 
 from functools import wraps
+import inspect
 from typing import Any, Callable, Dict, Tuple, TypeVar
 
 #from ecc_verifier_v1 import BranchlessECCGatekeeper
@@ -26,17 +27,41 @@ class ECCGuardrailError(ValueError):
         super().__init__(f"{status} {detail}")
 
 
-def _extract_arg(func_name: str, arg_spec: int | str, args: Tuple[Any, ...], kwargs: Dict[str, Any]) -> Any:
-    """위치 인자(int) 또는 키워드 인자(str)를 안전하게 추출하며 누락 시 ECCGuardrailError 반환"""
+def _resolve_bound_arg(
+    func: Callable[..., Any],
+    sig: inspect.Signature,
+    arg_spec: int | str,
+    args: Tuple[Any, ...],
+    kwargs: Dict[str, Any],
+) -> Any:
+    """
+    `inspect.signature`를 통해 위치/키워드 혼합 호출에서도 인자 이름 또는 인덱스로 값을 일관 추출.
+    인자 누락이나 바인딩 실패 시 통일된 `[BINDING_VIOLATION]` 예외 발생.
+    """
     try:
-        if isinstance(arg_spec, str):
-            return kwargs[arg_spec]
-        return args[arg_spec]
-    except (IndexError, KeyError) as exc:
+        bound = sig.bind(*args, **kwargs)
+        bound.apply_defaults()
+    except TypeError as exc:
         raise ECCGuardrailError(
             status="[BINDING_VIOLATION]",
-            detail=f"Argument `{arg_spec}` missing when guarding `{func_name}`.",
+            detail=f"Signature binding failed for `{func.__name__}`: {exc}",
         ) from exc
+
+    if isinstance(arg_spec, str):
+        if arg_spec not in bound.arguments:
+            raise ECCGuardrailError(
+                status="[BINDING_VIOLATION]",
+                detail=f"Parameter `{arg_spec}` not found in `{func.__name__}` signature.",
+            )
+        return bound.arguments[arg_spec]
+
+    param_names = list(sig.parameters.keys())
+    if not (0 <= arg_spec < len(param_names)):
+        raise ECCGuardrailError(
+            status="[BINDING_VIOLATION]",
+            detail=f"Parameter index `{arg_spec}` out of range for `{func.__name__}`.",
+        )
+    return bound.arguments[param_names[arg_spec]]
 
 
 class SEC1PointCodec:
@@ -93,10 +118,7 @@ class SEC1PointCodec:
 
             # 패리티(홀짝) 보정
             expected_parity = prefix & 1
-            if (y_candidate & 1) != expected_parity:
-                y = p - y_candidate
-            else:
-                y = y_candidate
+            y = (p - y_candidate) if (y_candidate & 1) != expected_parity else y_candidate
 
         else:
             raise ECCGuardrailError(
@@ -104,7 +126,6 @@ class SEC1PointCodec:
                 f"Invalid SEC1 prefix byte: {hex(prefix)} (expected 0x02, 0x03, or 0x04).",
             )
 
-        # 코어 불변식 게이트키퍼 최종 검증
         res = self.gk.verify_affine_invariant(x, y)
         if not res["is_valid"]:
             raise ECCGuardrailError(
@@ -144,17 +165,16 @@ def guard_affine_point(
     y_arg: int | str = 1,
     gatekeeper: BranchlessECCGatekeeper | None = None,
 ) -> Callable[[F], F]:
-    """
-    [Layer 2] 기존 함수의 아핀 좌표 인자 (x, y)를 실행 전 자동 검문하는 데코레이터.
-    위치 인자 인덱스(int) 또는 키워드 인자명(str) 모두 지원.
-    """
+    """[Layer 2] 함수의 아핀 좌표 인자 (x, y)를 실행 전 자동 검문하는 데코레이터"""
     gk = gatekeeper or BranchlessECCGatekeeper()
 
     def decorator(func: F) -> F:
+        sig = inspect.signature(func)
+
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            x_val = _extract_arg(func.__name__, x_arg, args, kwargs)
-            y_val = _extract_arg(func.__name__, y_arg, args, kwargs)
+            x_val = _resolve_bound_arg(func, sig, x_arg, args, kwargs)
+            y_val = _resolve_bound_arg(func, sig, y_arg, args, kwargs)
 
             res = gk.verify_affine_invariant(x_val, y_val)
             if not res["is_valid"]:
@@ -170,19 +190,51 @@ def guard_affine_point(
     return decorator
 
 
+def guard_jacobian_state(
+    x_arg: int | str = 0,
+    y_arg: int | str = 1,
+    z_arg: int | str = 2,
+    gatekeeper: BranchlessECCGatekeeper | None = None,
+) -> Callable[[F], F]:
+    """[Layer 2] 함수의 야코비안 사영 좌표 (X, Y, Z)를 실행 전 자동 검문하는 데코레이터"""
+    gk = gatekeeper or BranchlessECCGatekeeper()
+
+    def decorator(func: F) -> F:
+        sig = inspect.signature(func)
+
+        @wraps(func)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            x_val = _resolve_bound_arg(func, sig, x_arg, args, kwargs)
+            y_val = _resolve_bound_arg(func, sig, y_arg, args, kwargs)
+            z_val = _resolve_bound_arg(func, sig, z_arg, args, kwargs)
+
+            res = gk.verify_jacobian_invariant(x_val, y_val, z_val)
+            if not res["is_valid"]:
+                raise ECCGuardrailError(
+                    status=str(res["status"]),
+                    detail=f"Blocked call to `{func.__name__}` due to invalid Jacobian state.",
+                    metadata=res,
+                )
+            return func(*args, **kwargs)
+
+        return wrapper  # type: ignore[return-value]
+
+    return decorator
+
+
 def guard_scalar(
     k_arg: int | str = 0,
     gatekeeper: BranchlessECCGatekeeper | None = None,
 ) -> Callable[[F], F]:
-    """
-    [Layer 2] 기존 함수의 스칼라/개인키 인자 k가 1 <= k < N 인지 실행 전 자동 검문하는 데코레이터.
-    """
+    """[Layer 2] 함수의 스칼라/개인키 인자 k가 1 <= k < N 인지 실행 전 자동 검문하는 데코레이터"""
     gk = gatekeeper or BranchlessECCGatekeeper()
 
     def decorator(func: F) -> F:
+        sig = inspect.signature(func)
+
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            k_val = _extract_arg(func.__name__, k_arg, args, kwargs)
+            k_val = _resolve_bound_arg(func, sig, k_arg, args, kwargs)
 
             res = gk.verify_scalar_invariant(k_val)
             if not res["is_valid"]:
@@ -221,23 +273,34 @@ if __name__ == "__main__":
     except ECCGuardrailError as e:
         print(f"[2] Corrupted SEC1 Payload Guard : {e.status} (Blocked)")
 
-    # 3. 데코레이터 정상 호출 및 결함 차단 테스트
+    # 3. 데코레이터 정상 호출 및 키워드 혼합 바인딩 테스트
     @guard_affine_point(x_arg=0, y_arg=1, gatekeeper=gk)
-    @guard_scalar(k_arg=2, gatekeeper=gk)
+    @guard_scalar(k_arg="priv_k", gatekeeper=gk)
     def mock_ecdh_derive(pub_x: int, pub_y: int, priv_k: int) -> str:
         return "SHARED_SECRET_DERIVED"
 
-    print(f"[3] Decorated Valid Call         : {mock_ecdh_derive(c.GX, c.GY, c.N - 1)}")
+    print(f"[3] Decorated Kwarg-Bound Call   : {mock_ecdh_derive(c.GX, pub_y=c.GY, priv_k=c.N - 1)}")
 
+    # 4. 데코레이터 변조 점 차단 테스트
     try:
         mock_ecdh_derive(c.GX ^ 1, c.GY, c.N - 1)
     except ECCGuardrailError as e:
         print(f"[4] Decorated Invalid Point Trap : {e.status} (Blocked)")
 
-    # 4. 데코레이터 인자 누락 바인딩 가드 테스트
+    # 5. 데코레이터 인자 누락 바인딩 가드 테스트
     try:
         mock_ecdh_derive(c.GX, c.GY)  # type: ignore[call-arg]
     except ECCGuardrailError as e:
         print(f"[5] Missing Argument Binding     : {e.status} (Blocked)")
+
+    # 6. 야코비안 사영 상태 데코레이터 퇴화 점(0,0,0) 차단 테스트
+    @guard_jacobian_state(x_arg="X", y_arg="Y", z_arg="Z", gatekeeper=gk)
+    def mock_jacobian_step(X: int, Y: int, Z: int) -> str:
+        return "JACOBIAN_STEP_OK"
+
+    try:
+        mock_jacobian_step(0, 0, 0)
+    except ECCGuardrailError as e:
+        print(f"[6] Jacobian Degenerate Trap     : {e.status} (Blocked)")
 
     print("=" * 80)
