@@ -7,7 +7,6 @@ Layer 1 & Layer 2 Integration Adapters for `ecc_verifier_v1.py`
 - Layer 2: Non-invasive function decorators (`@guard_affine_point`, `@guard_jacobian_state`,
            `@guard_scalar`) via `inspect.signature` unified argument binding
 """
-
 from functools import wraps
 import inspect
 from typing import Any, Callable, Dict, Tuple, TypeVar
@@ -18,7 +17,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 
 class ECCGuardrailError(ValueError):
-    """대수적 불변식, 인코딩 규격, 또는 인자 바인딩 위반 시 발생하는 가드레일 차단 예외"""
+    """Guardrail exception raised on algebraic invariant, encoding format, or argument binding violations."""
 
     def __init__(self, status: str, detail: str, metadata: Dict[str, Any] | None = None) -> None:
         self.status = status
@@ -35,8 +34,8 @@ def _resolve_bound_arg(
     kwargs: Dict[str, Any],
 ) -> Any:
     """
-    `inspect.signature`를 통해 위치/키워드 혼합 호출에서도 인자 이름 또는 인덱스로 값을 일관 추출.
-    인자 누락이나 바인딩 실패 시 통일된 `[BINDING_VIOLATION]` 예외 발생.
+    Extracts argument values consistently by parameter name or index via `inspect.signature`
+    across mixed positional/keyword calls. Raises a unified `[BINDING_VIOLATION]` on failure.
     """
     try:
         bound = sig.bind(*args, **kwargs)
@@ -66,8 +65,8 @@ def _resolve_bound_arg(
 
 class SEC1PointCodec:
     """
-    [Layer 1] SEC1 표준 바이트 직렬화(Uncompressed 65B / Compressed 33B) 양방향 코덱 및 가드.
-    외부 입출력 페이로드를 정수 좌표 (x, y)로 변환하거나 직렬화하며 코어 불변식 검증을 강제함.
+    [Layer 1] Symmetric SEC1 byte serialization codec (Uncompressed 65B / Compressed 33B) and guardrail.
+    Enforces core algebraic invariant validation during ingress decoding and egress serialization.
     """
 
     def __init__(self, gatekeeper: BranchlessECCGatekeeper | None = None) -> None:
@@ -75,9 +74,9 @@ class SEC1PointCodec:
 
     def decode_and_verify(self, raw_bytes: bytes) -> Tuple[int, int]:
         """
-        [Ingress] SEC1 바이트열을 디코딩하고 NIST P-256 곡선 위 유효한 점인지 검증.
-        - 0x04 + 32B(X) + 32B(Y) = 65 bytes (비압축)
-        - 0x02/0x03 + 32B(X) = 33 bytes (압축, P ≡ 3 mod 4 성질로 Y 복원)
+        [Ingress] Decodes an SEC1 byte payload and verifies on-curve validity over NIST P-256.
+        - 0x04 + 32B(X) + 32B(Y) = 65 bytes (Uncompressed)
+        - 0x02/0x03 + 32B(X) = 33 bytes (Compressed; recovers Y via P ≡ 3 mod 4 modular square root)
         """
         if type(raw_bytes) is not bytes:
             raise ECCGuardrailError("[TYPE_VIOLATION]", "Input payload must be strict bytes.")
@@ -91,7 +90,7 @@ class SEC1PointCodec:
         a = self.gk.curve.A
         b = self.gk.curve.B
 
-        # 1. 비압축 포맷 (0x04 || X || Y)
+        # 1. Uncompressed format (0x04 || X || Y)
         if prefix == 0x04:
             if length != 65:
                 raise ECCGuardrailError(
@@ -101,7 +100,7 @@ class SEC1PointCodec:
             x = int.from_bytes(raw_bytes[1:33], "big")
             y = int.from_bytes(raw_bytes[33:65], "big")
 
-        # 2. 압축 포맷 (0x02: Y 짝수 / 0x03: Y 홀수)
+        # 2. Compressed format (0x02: even Y / 0x03: odd Y)
         elif prefix in (0x02, 0x03):
             if length != 33:
                 raise ECCGuardrailError(
@@ -112,11 +111,11 @@ class SEC1PointCodec:
             if not (0 <= x < p):
                 raise ECCGuardrailError("[FIELD_RANGE_VIOLATION]", "X coordinate out of prime field P.")
 
-            # NIST P-256 소수 P는 P ≡ 3 (mod 4) 이므로 제곱근은 rhs^((P+1)/4) mod P
+            # Since NIST P-256 prime P satisfies P ≡ 3 (mod 4), sqrt(rhs) = rhs^((P+1)/4) mod P
             rhs = (((x * x + a) % p) * x + b) % p
             y_candidate = pow(rhs, (p + 1) // 4, p)
 
-            # 패리티(홀짝) 보정
+            # Parity adjustment
             expected_parity = prefix & 1
             y = (p - y_candidate) if (y_candidate & 1) != expected_parity else y_candidate
 
@@ -137,7 +136,7 @@ class SEC1PointCodec:
         return x, y
 
     def encode_uncompressed(self, x: int, y: int) -> bytes:
-        """[Egress] 검증된 아핀 좌표를 65바이트 SEC1 비압축 포맷(0x04 || X || Y)으로 직렬화"""
+        """[Egress] Serializes validated affine coordinates into 65-byte uncompressed SEC1 format (0x04 || X || Y)."""
         res = self.gk.verify_affine_invariant(x, y)
         if not res["is_valid"]:
             raise ECCGuardrailError(
@@ -148,7 +147,7 @@ class SEC1PointCodec:
         return b"\x04" + x.to_bytes(32, "big") + y.to_bytes(32, "big")
 
     def encode_compressed(self, x: int, y: int) -> bytes:
-        """[Egress] 검증된 아핀 좌표를 33바이트 SEC1 압축 포맷(0x02/0x03 || X)으로 직렬화"""
+        """[Egress] Serializes validated affine coordinates into 33-byte compressed SEC1 format (0x02/0x03 || X)."""
         res = self.gk.verify_affine_invariant(x, y)
         if not res["is_valid"]:
             raise ECCGuardrailError(
@@ -165,7 +164,7 @@ def guard_affine_point(
     y_arg: int | str = 1,
     gatekeeper: BranchlessECCGatekeeper | None = None,
 ) -> Callable[[F], F]:
-    """[Layer 2] 함수의 아핀 좌표 인자 (x, y)를 실행 전 자동 검문하는 데코레이터"""
+    """[Layer 2] Decorator validating affine point arguments (x, y) prior to function execution."""
     gk = gatekeeper or BranchlessECCGatekeeper()
 
     def decorator(func: F) -> F:
@@ -196,7 +195,7 @@ def guard_jacobian_state(
     z_arg: int | str = 2,
     gatekeeper: BranchlessECCGatekeeper | None = None,
 ) -> Callable[[F], F]:
-    """[Layer 2] 함수의 야코비안 사영 좌표 (X, Y, Z)를 실행 전 자동 검문하는 데코레이터"""
+    """[Layer 2] Decorator validating Jacobian projective state (X, Y, Z) prior to function execution."""
     gk = gatekeeper or BranchlessECCGatekeeper()
 
     def decorator(func: F) -> F:
@@ -226,7 +225,7 @@ def guard_scalar(
     k_arg: int | str = 0,
     gatekeeper: BranchlessECCGatekeeper | None = None,
 ) -> Callable[[F], F]:
-    """[Layer 2] 함수의 스칼라/개인키 인자 k가 1 <= k < N 인지 실행 전 자동 검문하는 데코레이터"""
+    """[Layer 2] Decorator enforcing scalar/private-key invariant 1 <= k < N prior to execution."""
     gk = gatekeeper or BranchlessECCGatekeeper()
 
     def decorator(func: F) -> F:
@@ -249,7 +248,6 @@ def guard_scalar(
 
     return decorator
 
-
 if __name__ == "__main__":
     gk = BranchlessECCGatekeeper()
     codec = SEC1PointCodec(gk)
@@ -259,12 +257,12 @@ if __name__ == "__main__":
     print("Adapters Layer Verification (SEC1 Symmetric Codec & Function Guard Decorators)")
     print("=" * 80)
 
-    # 1. SEC1 압축 인코딩 -> 디코딩 왕복 일관성 검증
+    # 1. SEC1 compressed encode -> decode round-trip consistency check
     compressed = codec.encode_compressed(c.GX, c.GY)
     rx, ry = codec.decode_and_verify(compressed)
     print(f"[1] SEC1 Compressed Roundtrip    : {'[PASS]' if (rx, ry) == (c.GX, c.GY) else '[FAIL]'}")
 
-    # 2. 변조된 SEC1 비압축 바이트 차단 테스트
+    # 2. Mutated SEC1 uncompressed payload rejection test
     uncompressed = codec.encode_uncompressed(c.GX, c.GY)
     corrupted = bytearray(uncompressed)
     corrupted[-1] ^= 0x01
@@ -273,7 +271,7 @@ if __name__ == "__main__":
     except ECCGuardrailError as e:
         print(f"[2] Corrupted SEC1 Payload Guard : {e.status} (Blocked)")
 
-    # 3. 데코레이터 정상 호출 및 키워드 혼합 바인딩 테스트
+    # 3. Decorated valid call with mixed positional and keyword argument binding
     @guard_affine_point(x_arg=0, y_arg=1, gatekeeper=gk)
     @guard_scalar(k_arg="priv_k", gatekeeper=gk)
     def mock_ecdh_derive(pub_x: int, pub_y: int, priv_k: int) -> str:
@@ -281,19 +279,19 @@ if __name__ == "__main__":
 
     print(f"[3] Decorated Kwarg-Bound Call   : {mock_ecdh_derive(c.GX, pub_y=c.GY, priv_k=c.N - 1)}")
 
-    # 4. 데코레이터 변조 점 차단 테스트
+    # 4. Decorated mutated point rejection test
     try:
         mock_ecdh_derive(c.GX ^ 1, c.GY, c.N - 1)
     except ECCGuardrailError as e:
         print(f"[4] Decorated Invalid Point Trap : {e.status} (Blocked)")
 
-    # 5. 데코레이터 인자 누락 바인딩 가드 테스트
+    # 5. Decorator missing-argument signature binding guard test
     try:
         mock_ecdh_derive(c.GX, c.GY)  # type: ignore[call-arg]
     except ECCGuardrailError as e:
         print(f"[5] Missing Argument Binding     : {e.status} (Blocked)")
 
-    # 6. 야코비안 사영 상태 데코레이터 퇴화 점(0,0,0) 차단 테스트
+    # 6. Jacobian projective state decorator degenerate point (0,0,0) rejection test
     @guard_jacobian_state(x_arg="X", y_arg="Y", z_arg="Z", gatekeeper=gk)
     def mock_jacobian_step(X: int, Y: int, Z: int) -> str:
         return "JACOBIAN_STEP_OK"
