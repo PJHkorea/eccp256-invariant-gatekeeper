@@ -1,3 +1,15 @@
+"""
+fuzz_oracle.py
+--------------------------------------------------------------------------------
+Differential Fuzzing & Formal Boundary Verification Suite for `eccp256-invariant-gatekeeper`
+- Zero mandatory dependencies (100% Standalone Air-Gapped Ready)
+- Optional 3-way cross-validation if `cryptography` (OpenSSL/SECP256R1) is installed
+- Campaign 1: Adversarial boundary corpus (`1 << 256` truncation, bool/type leaks, Z!=1 Jacobian)
+- Campaign 2: Mutational SEC1 payload fuzzing (bit-flips, truncation, trailing garbage, bad prefixes)
+- Campaign 3: High-throughput deterministic random differential fuzzing with ops/sec telemetry
+"""
+
+
 import random
 import time
 from typing import Any, List, Tuple
