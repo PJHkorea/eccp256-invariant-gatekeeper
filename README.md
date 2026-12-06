@@ -76,6 +76,24 @@ ECCVerifierV1 (NIST P-256 Branchless Algebraic Gatekeeper Verification)
 ================================================================================
 ```
 
+### Layer 1–2 Integration Adapters & Guardrail Verification
+```bash
+python3 adapters.py
+```
+
+```text
+================================================================================
+Adapters Layer Verification (SEC1 Symmetric Codec & Function Guard Decorators)
+================================================================================
+[1] SEC1 Compressed Roundtrip    : [PASS]
+[2] Corrupted SEC1 Payload Guard : [ALGEBRAIC_VIOLATION] (Blocked)
+[3] Decorated Kwarg-Bound Call   : SHARED_SECRET_DERIVED
+[4] Decorated Invalid Point Trap : [ALGEBRAIC_VIOLATION] (Blocked)
+[5] Missing Argument Binding     : [BINDING_VIOLATION] (Blocked)
+[6] Jacobian Degenerate Trap     : [FAULT_OR_CARRY_CORRUPTION] (Blocked)
+================================================================================
+```
+
 ### Layer 3 Differential Fuzzing & Boundary Audit
 ```bash
 python3 fuzz_oracle.py
@@ -95,6 +113,7 @@ Oracle Discrepancies : 0
 Status               : [ALL_INVARIANTS_SOUND] (0 Discrepancies)
 ================================================================================
 ```
+
 
 ---
 
