@@ -61,6 +61,21 @@ ECCVerifierV1 (NIST P-256 Branchless Algebraic Gatekeeper Verification)
 
 ---
 
+```text
+================================================================================
+ECCVerifierV1 (NIST P-256 Branchless Algebraic Gatekeeper Verification)
+================================================================================
+[1] NIST P-256 Base Point G      : [VALID_CURVE_POINT] | Valid: True (32.87 μs)
+[2] 1-Bit Flip Fault Injection   : [ALGEBRAIC_VIOLATION] | Valid: False
+[3] Jacobian Valid State (Z=1)   : [VALID_JACOBIAN_STATE] | Infinity: False
+[4] Jacobian Infinity (1,1,0)    : [VALID_JACOBIAN_STATE] | Infinity: True
+[5] Jacobian Degenerate (0,0,0)  : [FAULT_OR_CARRY_CORRUPTION] | Valid: False
+[6] Bool Type Leak Guardrail     : [TYPE_VIOLATION] | Valid: False
+[7] Scalar Valid (N-1)           : [VALID_SCALAR] | Valid: True
+[8] Scalar Overflow (N)          : [SCALAR_RANGE_VIOLATION] | Valid: False
+================================================================================
+
+```
 ## License
 
 Apache License 2.0
