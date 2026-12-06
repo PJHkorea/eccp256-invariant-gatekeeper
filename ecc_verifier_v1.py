@@ -7,14 +7,13 @@ NIST P-256 (secp256r1) Constant-Time Algebraic Invariant Gatekeeper (PoC v1)
 - 256-bit fixed-width masked bit-folding for branchless zero-detection
 - Affine, Jacobian projective, and Scalar key-range invariant verification
 """
-
 from dataclasses import dataclass
 from typing import Dict
 
 
 @dataclass(frozen=True)
 class NISTP256Invariants:
-    """런타임 변조가 불가능한 NIST P-256 (secp256r1) 읽기 전용 도메인 불변 상수"""
+    """Immutable NIST P-256 (secp256r1) domain constants to prevent runtime mutation."""
     P: int = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
     A: int = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC
     B: int = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
@@ -27,8 +26,8 @@ class NISTP256Invariants:
 
 class BranchlessECCGatekeeper:
     """
-    if-else 분기 없이 고정폭 비트 연산과 모듈러 불변량만으로
-    타원곡선 상태의 대수적 무결성을 검증하는 1차 가드레일 필터
+    1st-stage algebraic guardrail filter verifying elliptic curve state integrity
+    via fixed-width bitwise operations and modular invariants without if-else branching.
     """
 
     def __init__(self) -> None:
@@ -36,8 +35,8 @@ class BranchlessECCGatekeeper:
 
     def _is_zero_fixed_256(self, val: int) -> int:
         """
-        256비트 고정폭 마스크가 적용된 정수 전용 무분기 0 판별기.
-        val == 0 이면 1, 아니면 0을 상수 단계(8-step bit-folding)로 반환.
+        Fixed-width 256-bit masked branchless zero-detector for integers.
+        Returns 1 if val == 0, else 0, via a constant 8-step bit-folding cascade.
         """
         acc = val & self.curve.MASK_256
         for shift in (128, 64, 32, 16, 8, 4, 2, 1):
@@ -46,11 +45,11 @@ class BranchlessECCGatekeeper:
 
     def verify_affine_invariant(self, x: int, y: int) -> Dict[str, object]:
         """
-        [Filter 1] 아핀 좌표 (x, y) 곡선 위 정합성 검증
-        - 조건 1: 엄격한 int 타입 (bool 혼입 차단)
-        - 조건 2: 유한체 범위 0 <= x, y < P
-        - 조건 3: 항등원 (0, 0) 배제
-        - 조건 4: y^2 ≡ x^3 + ax + b (mod P)
+        [Filter 1] Affine coordinate (x, y) on-curve invariant verification.
+        - Condition 1: Strict int type check (blocks bool subclassing leaks)
+        - Condition 2: Prime field bounds 0 <= x, y < P
+        - Condition 3: Exclusion of origin (0, 0)
+        - Condition 4: y^2 ≡ x^3 + ax + b (mod P)
         """
         if not (type(x) is int and type(y) is int):
             return {
@@ -67,7 +66,7 @@ class BranchlessECCGatekeeper:
         y_zero = self._is_zero_fixed_256(y)
         is_not_origin = (x_zero & y_zero) ^ 1
 
-        # 호너의 방법(Horner's Method) 적용: x^3 + ax + b = ((x^2 + a)x + b)
+        # Horner's method evaluation: x^3 + ax + b = ((x^2 + a)x + b)
         lhs = (y * y) % p
         rhs = (((x * x + a) % p) * x + b) % p
         diff = (lhs - rhs) % p
@@ -84,9 +83,9 @@ class BranchlessECCGatekeeper:
 
     def verify_jacobian_invariant(self, X: int, Y: int, Z: int) -> Dict[str, object]:
         """
-        [Filter 2] 야코비안 사영 좌표 (X, Y, Z) 중간 연산 상태 검증
-        - 동차 방정식: Y^2 ≡ X^3 + aXZ^4 + bZ^6 (mod P)
-        - (0, 0, 0) 퇴화 상태 배제 및 Z == 0 무한원점 상태 안전 판별
+        [Filter 2] Jacobian projective state (X, Y, Z) intermediate invariant verification.
+        - Homogeneous curve equation: Y^2 ≡ X^3 + aXZ^4 + bZ^6 (mod P)
+        - Rejects (0, 0, 0) degeneracy and safely identifies Z == 0 point-at-infinity states
         """
         if not (type(X) is int and type(Y) is int and type(Z) is int):
             return {
@@ -104,7 +103,7 @@ class BranchlessECCGatekeeper:
         y_zero = self._is_zero_fixed_256(Y)
         z_zero = self._is_zero_fixed_256(Z)
 
-        # (0, 0, 0) 사영 공간 미정의 퇴화 상태 배제
+        # Exclude undefined (0, 0, 0) projective space degeneracy
         not_all_zero = (x_zero & y_zero & z_zero) ^ 1
 
         Z2 = (Z * Z) % p
@@ -128,8 +127,8 @@ class BranchlessECCGatekeeper:
 
     def verify_scalar_invariant(self, k: int) -> Dict[str, object]:
         """
-        [Filter 3] 개인키 및 난수 스칼라 k 범위 검증 (1 <= k < N)
-        - 0 스칼라 및 위수(N) 이상 오버플로우 차단
+        [Filter 3] Private key and nonce scalar k range verification (1 <= k < N).
+        - Blocks zero-scalar identity collapse and subgroup order (N) overflow
         """
         if type(k) is not int:
             return {
@@ -148,8 +147,6 @@ class BranchlessECCGatekeeper:
             "is_valid": bool(is_valid),
             "escalation_ready": bool(is_valid),
         }
-
-
 if __name__ == "__main__":
     import time
 
@@ -160,17 +157,17 @@ if __name__ == "__main__":
     print("ECCVerifierV1 (NIST P-256 Branchless Algebraic Gatekeeper Verification)")
     print("=" * 80)
 
-    # 1. 공식 생성점 G 검증 (정상 통과 케이스)
+    # 1. Standard generator point G verification (valid pass case)
     t0 = time.perf_counter()
     res_g = gatekeeper.verify_affine_invariant(c.GX, c.GY)
     dt_us = (time.perf_counter() - t0) * 1e6
     print(f"[1] NIST P-256 Base Point G      : {res_g['status']} | Valid: {res_g['is_valid']} ({dt_us:.2f} μs)")
 
-    # 2. 1-Bit 결함 주입 테스트 (Invalid Curve Attack 시뮬레이션)
+    # 2. 1-bit flip fault injection test (Invalid Curve Attack simulation)
     res_fault = gatekeeper.verify_affine_invariant(c.GX ^ 1, c.GY)
     print(f"[2] 1-Bit Flip Fault Injection   : {res_fault['status']} | Valid: {res_fault['is_valid']}")
 
-    # 3. 야코비안 좌표 검증 (정상 투영 및 (0,0,0) 퇴화 상태 차단)
+    # 3. Jacobian projective coordinate checks (valid projection & (0,0,0) degeneracy block)
     res_jac_ok = gatekeeper.verify_jacobian_invariant(c.GX, c.GY, 1)
     res_jac_inf = gatekeeper.verify_jacobian_invariant(1, 1, 0)
     res_jac_deg = gatekeeper.verify_jacobian_invariant(0, 0, 0)
@@ -178,11 +175,11 @@ if __name__ == "__main__":
     print(f"[4] Jacobian Infinity (1,1,0)    : {res_jac_inf['status']} | Infinity: {res_jac_inf['is_infinity']}")
     print(f"[5] Jacobian Degenerate (0,0,0)  : {res_jac_deg['status']} | Valid: {res_jac_deg['is_valid']}")
 
-    # 4. Bool 타입 혼입 방어 테스트
+    # 4. Bool subclassing type leak guardrail test
     res_bool = gatekeeper.verify_affine_invariant(True, False)  # type: ignore
     print(f"[6] Bool Type Leak Guardrail     : {res_bool['status']} | Valid: {res_bool['is_valid']}")
 
-    # 5. 스칼라 범위 검증 (정상 vs N 오버플로우)
+    # 5. Scalar range verification (valid N-1 vs N overflow)
     res_k_ok = gatekeeper.verify_scalar_invariant(c.N - 1)
     res_k_ovf = gatekeeper.verify_scalar_invariant(c.N)
     print(f"[7] Scalar Valid (N-1)           : {res_k_ok['status']} | Valid: {res_k_ok['is_valid']}")
