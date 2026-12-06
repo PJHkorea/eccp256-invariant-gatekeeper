@@ -12,7 +12,7 @@ from functools import wraps
 import inspect
 from typing import Any, Callable, Dict, Tuple, TypeVar
 
-#from ecc_verifier_v1 import BranchlessECCGatekeeper
+from ecc_verifier_v1 import BranchlessECCGatekeeper
 
 F = TypeVar("F", bound=Callable[..., Any])
 
