@@ -28,15 +28,18 @@ eccp256-invariant-gatekeeper/
 
 ## 2. Algebraic Invariant Specifications
 
-All curve evaluations operate over the prime field \(\mathbb{F}_p\) where:
+All curve evaluations operate over the prime field $`\mathbb{F}_p`$ where:
 
-\[p = 2^{256} - 2^{224} + 2^{192} + 2^{96} - 1\]
+```math
+p = 2^{256} - 2^{224} + 2^{192} + 2^{96} - 1
+```
 
 | Verification Layer | Target Space | Algebraic Invariant / Guardrail Condition | Mitigated Attack / Fault Vector |
 | :--- | :--- | :--- | :--- |
-| **Filter 1: Affine Point** | \((x, y) \in \mathbb{F}_p^2\) | \(0 \le x, y < p \land (x,y) \neq (0,0)\) <br> \(y^2 - ((x^2 + a)x + b) \equiv 0 \pmod p\) | Invalid Curve Attack, 1-bit flip hardware glitches, out-of-range field injection |
-| **Filter 2: Jacobian State** | \((X, Y, Z) \in \mathbb{P}^2(\mathbb{F}_p)\) | \(0 \le X, Y, Z < p \land (X,Y,Z) \neq (0,0,0)\) <br> \(Z = 0 \lor Y^2 - ((X^2 + aZ^4)X + bZ^6) \equiv 0 \pmod p\) | Intermediate scalar multiplication carry corruption, `(0,0,0)` projective degeneracy |
-| **Filter 3: Scalar Range** | \(k \in \mathbb{Z}_n^*\) | \(1 \le k < n\) | Zero-scalar identity collapse, subgroup order (\(n\)) overflow |
+| **Filter 1: Affine Point** | $`(x, y) \in \mathbb{F}_p^2`$ | $`0 \le x, y < p`$ &and; $`(x,y) \neq (0,0)`$<br>$`y^2 - ((x^2 + a)x + b) \equiv 0 \pmod p`$ | Invalid Curve Attack, 1-bit flip hardware glitches, out-of-range field injection |
+| **Filter 2: Jacobian State** | $`(X, Y, Z) \in \mathbb{P}^2(\mathbb{F}_p)`$ | $`0 \le X, Y, Z < p`$ &and; $`(X,Y,Z) \neq (0,0,0)`$<br>$`Z = 0`$ &or; $`Y^2 - ((X^2 + aZ^4)X + bZ^6) \equiv 0 \pmod p`$ | Intermediate scalar multiplication carry corruption, `(0,0,0)` projective degeneracy |
+| **Filter 3: Scalar Range** | $`k \in \mathbb{Z}_n^*`$ | $`1 \le k < n`$ | Zero-scalar identity collapse, subgroup order ($`n`$) overflow |
+
 
 ---
 
